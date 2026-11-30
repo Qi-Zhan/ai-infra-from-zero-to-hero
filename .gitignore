@@ -1,0 +1,48 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# CUDA / C++
+*.o
+*.so
+*.a
+*.out
+*.cubin
+*.ptx
+*.sass
+CMakeFiles/
+CMakeCache.txt
+
+# Profiling & traces
+*.ncu-rep
+*.nsys-rep
+*.sqlite
+*.qdrep
+prof_traces/
+tb_logs/
+wandb/
+
+# Model weights, checkpoints & datasets
+checkpoints/
+weights/
+data/
+logs/
+*.pt
+*.pth
+*.bin
+*.safetensors
+
+# OS & Editors
+.DS_Store
+.vscode/
+.idea/
+*.swp
