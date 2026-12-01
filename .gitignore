@@ -46,3 +46,10 @@ logs/
 .vscode/
 .idea/
 *.swp
+
+# Local configuration and compiled tutorial binaries
+.env
+.env.*
+!.env.example
+/mini_gemm/gemm_step[0-9]
+/mini_gemm/gemm_step[0-9][0-9]

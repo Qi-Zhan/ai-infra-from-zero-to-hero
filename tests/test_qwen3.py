@@ -165,6 +165,35 @@ def test_dataset_single_valid_start(tmp_path) -> None:
         dataset.get_batch(batch_size=1, seq_len=5)
 
 
+def test_trainer_validation_interval_and_training_reproducibility(tmp_path, monkeypatch, capsys):
+    import sys
+    from qwen3.train import main
+
+    train_path, valid_path = tmp_path / "train.bin", tmp_path / "valid.bin"
+    ids = np.arange(128, dtype=np.uint32)
+    ids.tofile(train_path)
+    ids[::-1].tofile(valid_path)
+    monkeypatch.setattr(Qwen3Config, "qwen3_0_6b", staticmethod(_tiny_cfg))
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    args = ["train", "--data", str(train_path), "--steps", "3", "--seq-len", "8",
+            "--batch-size", "2", "--grad-accum", "1", "--warmup-steps", "0"]
+    states = []
+    for label, extra in (("baseline", []), ("validated", [
+        "--val-data", str(valid_path), "--eval-interval", "2", "--eval-batches", "2",
+    ])):
+        checkpoint = tmp_path / f"{label}.pt"
+        monkeypatch.setattr(sys, "argv", args + ["--save-path", str(checkpoint)] + extra)
+        np.random.seed(123)
+        torch.manual_seed(123)
+        main()
+        states.append(torch.load(checkpoint, weights_only=True)["model"])
+    val_lines = [line for line in capsys.readouterr().out.splitlines() if "val_loss=" in line]
+    assert [int(line.split("|")[0].split("=")[1]) for line in val_lines] == [0, 2, 3]
+    assert all(math.isfinite(float(line.split("val_loss=")[1])) for line in val_lines)
+    for key in states[0]:
+        torch.testing.assert_close(states[0][key], states[1][key], rtol=0, atol=0)
+
+
 def test_adamw_closure_computes_gradients() -> None:
     weight = torch.nn.Parameter(torch.tensor(2.0))
     optimizer = AdamW([weight], weight_decay=0.0)
