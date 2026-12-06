@@ -101,20 +101,25 @@ class GQAAttention(nn.Module):
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # x: [B, S, H]
         bsz, seq_len, _ = x.shape
 
+        # q: [B, S, N_q, D], k/v: [B, S, N_kv, D]
         q = self.q_proj(x).view(bsz, seq_len, self.num_heads, self.head_dim)
         k = self.k_proj(x).view(bsz, seq_len, self.num_kv_heads, self.head_dim)
         v = self.v_proj(x).view(bsz, seq_len, self.num_kv_heads, self.head_dim)
 
+        # q: [B, N_q, S, D], k/v: [B, N_kv, S, D]
         q = self.rotary(self.q_norm(q).transpose(1, 2))
         k = self.rotary(self.k_norm(k).transpose(1, 2))
         v = v.transpose(1, 2)
 
         if self.group_size > 1:
+            # Expand KV heads to match Q: [B, N_q, S, D]
             k = k.repeat_interleave(self.group_size, dim=1)
             v = v.repeat_interleave(self.group_size, dim=1)
 
+        # scores: [B, N_q, S, S]
         scores = torch.matmul(q, k.transpose(-2, -1)) / math.sqrt(self.head_dim)
         causal_mask = torch.triu(
             torch.ones(seq_len, seq_len, device=x.device, dtype=torch.bool),
@@ -122,8 +127,9 @@ class GQAAttention(nn.Module):
         )
         scores = scores.masked_fill(causal_mask, float("-inf"))
 
-        probs = F.softmax(scores.float(), dim=-1).to(v.dtype)
-        out = torch.matmul(probs, v)
+        probs = F.softmax(scores.float(), dim=-1).to(v.dtype)  # [B, N_q, S, S]
+        out = torch.matmul(probs, v)                           # [B, N_q, S, D]
+        # [B, N_q, S, D] -> [B, S, N_q*D] -> [B, S, H]
         out = out.transpose(1, 2).contiguous().view(bsz, seq_len, self.num_heads * self.head_dim)
         return self.o_proj(out)
 # @endregion: gqa_attention
