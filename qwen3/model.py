@@ -27,6 +27,7 @@ class RMSNorm(nn.Module):
 
 
 # @region: rope
+# @region: core
 class RotaryEmbedding(nn.Module):
     def __init__(
         self, head_dim: int, *, max_position_embeddings: int, theta: float = 1_000_000.0
@@ -40,6 +41,7 @@ class RotaryEmbedding(nn.Module):
         angles = torch.outer(positions, inv_freq)
         self.register_buffer("cos", angles.cos(), persistent=False)
         self.register_buffer("sin", angles.sin(), persistent=False)
+# @endregion: core
 
     def _apply(self, fn, recurse=True):
         # Module.to() also casts floating buffers. Move the original FP32 tables
@@ -61,6 +63,7 @@ class RotaryEmbedding(nn.Module):
             raise ValueError("expected one position per token")
         return self.cos[positions], self.sin[positions]
 
+# @region: core
     def forward(
         self,
         x: torch.Tensor,
@@ -73,6 +76,7 @@ class RotaryEmbedding(nn.Module):
         first, second = x.float().chunk(2, dim=-1)
         rotated = torch.cat((first * cos - second * sin, second * cos + first * sin), dim=-1)
         return rotated.to(x.dtype)
+# @endregion: core
 # @endregion: rope
 
 
@@ -155,6 +159,7 @@ class TransformerBlock(nn.Module):
 
 
 # @region: qwen3_model
+# @region: core
 class Qwen3Model(nn.Module):
     def __init__(self, cfg: Qwen3Config) -> None:
         super().__init__()
@@ -183,6 +188,7 @@ class Qwen3Model(nn.Module):
         for layer in self.layers:
             x = layer(x)
         return self.lm_head(self.norm(x))
+# @endregion: core
 
     @torch.no_grad()
     def generate(
