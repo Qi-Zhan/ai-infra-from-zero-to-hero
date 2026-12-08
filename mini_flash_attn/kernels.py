@@ -101,10 +101,13 @@ def _flash_attn_fwd_kernel(
         acc = tl.dot(p_tilde.to(v.dtype), v, acc=acc, input_precision=DOT_PRECISION)
         m_i = m_new
 
+        # @region: triton_fa2_fwd_advance
         k_block_ptr = tl.advance(k_block_ptr, (BLOCK_N, 0))
         v_block_ptr = tl.advance(v_block_ptr, (BLOCK_N, 0))
+        # @endregion: triton_fa2_fwd_advance
     # @endregion: triton_fa2_fwd_core
 
+    # @region: triton_fa2_fwd_diag
     # Diagonal (causal) and tail (non-divisible N_K) tiles
     for k_tile in range(n_full_tiles, n_total_tiles):
         k_start = k_tile * BLOCK_N
@@ -130,6 +133,7 @@ def _flash_attn_fwd_kernel(
 
         k_block_ptr = tl.advance(k_block_ptr, (BLOCK_N, 0))
         v_block_ptr = tl.advance(v_block_ptr, (BLOCK_N, 0))
+    # @endregion: triton_fa2_fwd_diag
 
     # @region: triton_fa2_fwd_epilogue
     out = acc / l_i[:, None]
@@ -402,19 +406,25 @@ def _rms_norm_fwd_kernel(
     D, eps,
     BLOCK_D: tl.constexpr,
 ):
+    # @region: locate
     row = tl.program_id(0)
     cols = tl.arange(0, BLOCK_D)
     mask = cols < D
+    # @endregion: locate
 
+    # @region: norm
     x = tl.load(X_ptr + row * stride_x + cols, mask=mask, other=0.0).to(tl.float32)
     w = tl.load(W_ptr + cols, mask=mask, other=0.0).to(tl.float32)
 
     mean_sq = tl.sum(x * x, axis=0) / D
     rstd = tl.rsqrt(mean_sq + eps)
     y = x * rstd * w
+    # @endregion: norm
 
+    # @region: store
     tl.store(Y_ptr + row * stride_y + cols, y.to(Y_ptr.dtype.element_ty), mask=mask)
     tl.store(Rstd_ptr + row, rstd)
+    # @endregion: store
 # @endregion: rmsnorm_fwd
 
 @triton.jit
