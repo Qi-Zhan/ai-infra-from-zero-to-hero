@@ -41,6 +41,7 @@ torch = [{ index = "pytorch-cu126", marker = "sys_platform == 'linux' and platfo
 [tool.setuptools.packages.find]
 include = [
     "qwen3*",
+    "qwen4*",
     "mini_flash_attn*",
     "mini_megatron*",
     "mini_vllm*",
