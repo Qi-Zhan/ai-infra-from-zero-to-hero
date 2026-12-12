@@ -1,4 +1,4 @@
-"""CS336-style incremental acceptance tests aligned with official Qwen4 (`qwen4_exp`).
+"""CS336-style incremental acceptance tests aligned with official Qwen4 (`qwen4_moe`).
 
 Implement each module in `qwen4/model.py` in plain PyTorch and unlock tests step by step:
     uv run pytest tests/test_qwen4.py -k gated_residual

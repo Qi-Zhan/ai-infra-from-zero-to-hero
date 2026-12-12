@@ -5,10 +5,10 @@ from dataclasses import dataclass
 
 @dataclass
 class Qwen4Config:
-    """Official-aligned Qwen4 (`qwen4_exp`) architecture configuration (Chapter 09).
+    """Official-aligned Qwen4 (`qwen4_moe` / Qwen4-35B-A3B) architecture config (Chapter 09).
 
-    Matches HuggingFace `transformers/models/qwen4_exp/configuration_qwen4_exp.py`
-    while keeping a tiny CPU preset for incremental CS336-style unit tests.
+    Matches HuggingFace `transformers/models/qwen4_moe/configuration_qwen4_moe.py`
+    and `Qwen/Qwen4-35B-A3B/config.json`, while keeping a tiny CPU preset for unit tests.
     """
 
     vocab_size: int = 248_320
@@ -17,40 +17,40 @@ class Qwen4Config:
     num_hidden_layers: int = 40  # 10 Hybrid Blocks x (3 GDN + 1 QSA)
     hybrid_block_size: int = 4
 
-    # Expanded Residual / Gated Residual (`Qwen4ExpTextGatedResidual`)
+    # Expanded Residual / Gated Residual (`Qwen4MoeTextGatedResidual`)
     hc_count: int = 4  # Number of parallel residual streams (K)
-    hc_lowrank: int = 320  # Bottleneck rank of input mixer
+    hc_lowrank: int = 256  # Bottleneck rank of input mixer
 
-    # Gated DeltaNet (`Qwen4ExpTextGatedDeltaNet`) — 75% of layers
+    # Gated DeltaNet (`Qwen4MoeTextGatedDeltaNet`) — 75% of layers
     linear_conv_kernel_dim: int = 4
     linear_num_key_heads: int = 16
     linear_num_value_heads: int = 32  # GVA: num_v_heads >= num_k_heads
     linear_key_head_dim: int = 128
     linear_value_head_dim: int = 128
 
-    # Qwen Sparse Attention (`Qwen4ExpTextAttention` + `Qwen4ExpTextQSAIndexer`) — 25% of layers
+    # Qwen Sparse Attention (`Qwen4MoeTextAttention` + `Qwen4MoeTextQSAIndexer`) — 25% of layers
     num_attention_heads: int = 16
     num_key_value_heads: int = 2
     head_dim: int = 256
-    indexer_n_heads: int = 16
+    indexer_n_heads: int = 4
     indexer_kv_heads: int = 1  # QSA uses 1 shared indexer KV head
-    indexer_head_dim: int = 64
+    indexer_head_dim: int = 128
     indexer_compress_ratio: int = 4  # 4 tokens averaged into 1 micro-block
     indexer_budget: int = 2048  # Max tokens selected from complete blocks (512 blocks x 4)
 
-    # Sparse MoE (`Qwen4ExpTextSparseMoeBlock`)
+    # Sparse MoE (`Qwen4MoeTextSparseMoeBlock`)
     num_experts: int = 256
     num_experts_per_tok: int = 8
     moe_intermediate_size: int = 512
     shared_expert_intermediate_size: int = 512
 
-    # N-gram Embedding / PLE Layer (`Qwen4ExpTextPLELayer`, Layer 2 only -> 1-based id 2)
+    # N-gram Embedding / PLE Layer (`Qwen4MoeTextPLELayer`, Layer 2 only -> 1-based id 2)
     ple_layer_ids: tuple[int, ...] = (2,)
     ple_embed_dim: int = 2048
     ple_conv_kernel_size: int = 4
     ngram_size: int = 3  # 2-gram and 3-gram
     heads_per_ngram: int = 8
-    ngram_vocab_size_base: int = 20_000_000
+    ngram_vocab_size_base: int = 10_000_000
     seed: int = 1234
 
     # General / RoPE / Norm

@@ -23,7 +23,7 @@ from .config import Qwen4Config
 
 
 class ZeroCenteredRMSNorm(nn.Module):
-    """`Qwen4ExpTextRMSNorm`: zero-initialized `(1 + weight)` with optional group_size."""
+    """`Qwen4MoeTextRMSNorm`: zero-initialized `(1 + weight)` with optional group_size."""
 
     def __init__(
         self, hidden_size: int, group_size: int | None = None, eps: float = 1e-6
@@ -48,7 +48,7 @@ class ZeroCenteredRMSNorm(nn.Module):
 
 
 class RMSNormGated(nn.Module):
-    """`Qwen4ExpTextRMSNormGated`: RMSNorm followed by `silu(gate)`."""
+    """`Qwen4MoeTextRMSNormGated`: RMSNorm followed by `sigmoid(gate)`."""
 
     def __init__(self, hidden_size: int, eps: float = 1e-6) -> None:
         super().__init__()
@@ -59,7 +59,7 @@ class RMSNormGated(nn.Module):
         x_f32 = x.float()
         normed = x_f32 * torch.rsqrt(x_f32.pow(2).mean(dim=-1, keepdim=True) + self.eps)
         out = self.weight * normed.to(x.dtype)
-        return (out * F.silu(gate.float())).to(x.dtype)
+        return (out * torch.sigmoid(gate.float())).to(x.dtype)
 
 
 _MASK64 = (1 << 64) - 1
@@ -107,7 +107,7 @@ def _find_nth_prime_after(start: int, count: int) -> int:
 
 
 class GatedResidual(nn.Module):
-    """`Qwen4ExpTextGatedResidual` over K parallel residual streams.
+    """`Qwen4MoeTextGatedResidual` over K parallel residual streams.
 
     Input:
         hyper_input: [B, S, K * H]  (K parallel residual streams concatenated on last dim)
@@ -237,7 +237,7 @@ def gated_delta_rule_recurrent(
 
 
 class GatedDeltaNet(nn.Module):
-    """`Qwen4ExpTextGatedDeltaNet`: depthwise causal conv1d + log-decay + Delta Rule.
+    """`Qwen4MoeTextGatedDeltaNet`: depthwise causal conv1d + log-decay + Delta Rule.
 
     Inputs:
         x:               [B, S, H]
@@ -324,7 +324,7 @@ class GatedDeltaNet(nn.Module):
 
 
 class QSAIndexer(nn.Module):
-    """`Qwen4ExpTextQSAIndexer`: lightweight shared micro-block sparse selector.
+    """`Qwen4MoeTextQSAIndexer`: lightweight shared micro-block sparse selector.
 
     Input:
         hidden_states: [B, S, H]
@@ -415,7 +415,7 @@ class QSAIndexer(nn.Module):
 
 
 class QwenSparseAttention(nn.Module):
-    """`Qwen4ExpTextAttention`: GQA + QK-Norm + QSAIndexer + Sigmoid Output Gate.
+    """`Qwen4MoeTextAttention`: GQA + QK-Norm + QSAIndexer + Sigmoid Output Gate.
 
     Input:
         x: [B, S, H]
@@ -489,7 +489,7 @@ class QwenSparseAttention(nn.Module):
 
 
 class NGramEmbedding(nn.Module):
-    """`Qwen4ExpTextNGramEmbedding`: multi-head multiplicative-XOR n-gram lookup.
+    """`Qwen4MoeTextNGramEmbedding`: multi-head multiplicative-XOR n-gram lookup.
 
     Input:
         input_ids: [B, S] (int64)
@@ -567,7 +567,7 @@ class NGramEmbedding(nn.Module):
 
 
 class PLELayer(nn.Module):
-    """`Qwen4ExpTextPLELayer`: context-aware gated n-gram injection + dilated conv1d.
+    """`Qwen4MoeTextPLELayer`: context-aware gated n-gram injection + dilated conv1d.
 
     Inputs:
         hidden_states: [B, S, K * H]  (current K parallel residual streams before Layer 2)
@@ -629,7 +629,7 @@ class PLELayer(nn.Module):
 
 
 class SwiGLUExpert(nn.Module):
-    """Single SwiGLU MLP expert (matches `Qwen4ExpTextMLP`)."""
+    """Single SwiGLU MLP expert (matches `Qwen4MoeTextMLP`)."""
 
     def __init__(self, hidden_size: int, intermediate_size: int) -> None:
         super().__init__()
@@ -642,7 +642,7 @@ class SwiGLUExpert(nn.Module):
 
 
 class SparseMoE(nn.Module):
-    """`Qwen4ExpTextSparseMoeBlock`: Top-K routed SwiGLU experts + gated shared expert.
+    """`Qwen4MoeTextSparseMoeBlock`: Top-K routed SwiGLU experts + gated shared expert.
 
     Input:
         x: [B, S, H]
