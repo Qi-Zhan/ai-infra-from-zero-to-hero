@@ -77,6 +77,8 @@ def train_step(
     grad_norm = clip_grad_norm(model.parameters(), max_grad_norm)
     optimizer.step()
     return accum_loss, grad_norm
+
+
 # @endregion: train_step
 
 
@@ -101,8 +103,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Ch01 Single-GPU Trainer")
     parser.add_argument("--data", required=True, help="Path to uint32 .bin token file")
     parser.add_argument("--val-data", help="Path to a held-out uint32 token file")
-    parser.add_argument("--eval-interval", type=int, default=100, help="Optimizer steps between validations")
-    parser.add_argument("--eval-batches", type=int, default=8, help="Number of fixed validation batches")
+    parser.add_argument(
+        "--eval-interval", type=int, default=100, help="Optimizer steps between validations"
+    )
+    parser.add_argument(
+        "--eval-batches", type=int, default=8, help="Number of fixed validation batches"
+    )
     parser.add_argument("--steps", type=int, default=200)
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--seq-len", type=int, default=512)
@@ -160,7 +166,9 @@ def main() -> None:
                 if device == "cuda"
                 else ""
             )
-            print(f"step={step:4d} | loss={loss:.4f} | lr={lr:.2e} | grad_norm={grad_norm:.2f} | {dt:.1f}s{mem_str}")
+            print(
+                f"step={step:4d} | loss={loss:.4f} | lr={lr:.2e} | grad_norm={grad_norm:.2f} | {dt:.1f}s{mem_str}"
+            )
 
         if valid_batches and (step % args.eval_interval == 0 or step == args.steps):
             val_loss = validation_loss(model, valid_batches, device, use_bf16)

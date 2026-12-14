@@ -39,7 +39,9 @@ def _eager_gqa_attention(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor) -> t
 
 
 def _sdpa_gqa_attention(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor) -> torch.Tensor:
-    return F.scaled_dot_product_attention(q, k, v, is_causal=True, enable_gqa=(q.shape[1] != k.shape[1]))
+    return F.scaled_dot_product_attention(
+        q, k, v, is_causal=True, enable_gqa=(q.shape[1] != k.shape[1])
+    )
 
 
 def _measure_fwd_bwd_mem(fn, inputs: tuple[torch.Tensor, ...]) -> tuple[float, float, float]:
@@ -66,7 +68,7 @@ def _measure_fwd_bwd_mem(fn, inputs: tuple[torch.Tensor, ...]) -> tuple[float, f
     torch.cuda.reset_peak_memory_stats()
     _fwd_bwd()
     torch.cuda.synchronize()
-    peak_mib = torch.cuda.max_memory_allocated() / (1024 ** 2)
+    peak_mib = torch.cuda.max_memory_allocated() / (1024**2)
 
     fwd_bwd_ms = triton.testing.do_bench(_fwd_bwd, warmup=10, rep=40)
     del grad_out
@@ -74,9 +76,13 @@ def _measure_fwd_bwd_mem(fn, inputs: tuple[torch.Tensor, ...]) -> tuple[float, f
 
 
 def bench_attention() -> None:
-    print(f"=== Attention Benchmark on {torch.cuda.get_device_name(0)} (BF16, Causal, GQA Hq=16, Hkv=8, D=128) ===")
+    print(
+        f"=== Attention Benchmark on {torch.cuda.get_device_name(0)} (BF16, Causal, GQA Hq=16, Hkv=8, D=128) ==="
+    )
     B, H_q, H_kv, D = 2, 16, 8, 128
-    print(f"{'SeqLen':>8} | {'Backend':>16} | {'Fwd (ms)':>9} | {'Bwd (ms)':>9} | {'Total (ms)':>10} | {'Fwd TFLOP/s':>11} | {'Peak MiB':>9}")
+    print(
+        f"{'SeqLen':>8} | {'Backend':>16} | {'Fwd (ms)':>9} | {'Bwd (ms)':>9} | {'Total (ms)':>10} | {'Fwd TFLOP/s':>11} | {'Peak MiB':>9}"
+    )
     print("-" * 88)
 
     for S in [512, 2048, 8192, 16384]:
@@ -94,9 +100,13 @@ def bench_attention() -> None:
                 fwd_ms, tot_ms, peak_mib = _measure_fwd_bwd_mem(fn, (q, k, v))
                 bwd_ms = max(0.0, tot_ms - fwd_ms)
                 tflops = (fwd_flops / (fwd_ms * 1e-3)) / 1e12
-                print(f"{S:8d} | {name:>16} | {fwd_ms:9.3f} | {bwd_ms:9.3f} | {tot_ms:10.3f} | {tflops:11.1f} | {peak_mib:9.1f}")
+                print(
+                    f"{S:8d} | {name:>16} | {fwd_ms:9.3f} | {bwd_ms:9.3f} | {tot_ms:10.3f} | {tflops:11.1f} | {peak_mib:9.1f}"
+                )
             except torch.cuda.OutOfMemoryError:
-                print(f"{S:8d} | {name:>16} | {'OOM':>9} | {'OOM':>9} | {'OOM':>10} | {'-':>11} | {'OOM':>9}")
+                print(
+                    f"{S:8d} | {name:>16} | {'OOM':>9} | {'OOM':>9} | {'OOM':>10} | {'-':>11} | {'OOM':>9}"
+                )
             del q, k, v
             torch.cuda.empty_cache()
         print("-" * 88)
@@ -113,7 +123,9 @@ def bench_fused_ops() -> None:
     w = norm.weight
     e_f, e_t, e_m = _measure_fwd_bwd_mem(lambda t: norm(t), (x,))
     t_f, t_t, t_m = _measure_fwd_bwd_mem(lambda t: fused_rms_norm(t, w, 1e-6), (x,))
-    print(f"RMSNorm        | Eager: fwd {e_f:.3f} ms, tot {e_t:.3f} ms, {e_m:.1f} MiB | Triton: fwd {t_f:.3f} ms, tot {t_t:.3f} ms, {t_m:.1f} MiB | speedup {e_t / t_t:.2f}x")
+    print(
+        f"RMSNorm        | Eager: fwd {e_f:.3f} ms, tot {e_t:.3f} ms, {e_m:.1f} MiB | Triton: fwd {t_f:.3f} ms, tot {t_t:.3f} ms, {t_m:.1f} MiB | speedup {e_t / t_t:.2f}x"
+    )
     del x, norm, w
 
     # 2. RoPE
@@ -122,7 +134,9 @@ def bench_fused_ops() -> None:
     q = torch.randn(B, H_q, S, D, device="cuda", dtype=dtype, requires_grad=True)
     e_f, e_t, e_m = _measure_fwd_bwd_mem(lambda t: rotary(t), (q,))
     t_f, t_t, t_m = _measure_fwd_bwd_mem(lambda t: fused_rope(t, cos, sin), (q,))
-    print(f"RoPE           | Eager: fwd {e_f:.3f} ms, tot {e_t:.3f} ms, {e_m:.1f} MiB | Triton: fwd {t_f:.3f} ms, tot {t_t:.3f} ms, {t_m:.1f} MiB | speedup {e_t / t_t:.2f}x")
+    print(
+        f"RoPE           | Eager: fwd {e_f:.3f} ms, tot {e_t:.3f} ms, {e_m:.1f} MiB | Triton: fwd {t_f:.3f} ms, tot {t_t:.3f} ms, {t_m:.1f} MiB | speedup {e_t / t_t:.2f}x"
+    )
     del q, rotary
 
     # 3. Linear + Cross-Entropy (V = 151936)
@@ -138,13 +152,17 @@ def bench_fused_ops() -> None:
 
     e_f, e_t, e_m = _measure_fwd_bwd_mem(_eager_lm_ce, (h, lm_w))
     t_f, t_t, t_m = _measure_fwd_bwd_mem(_chunked_lm_ce, (h, lm_w))
-    print(f"Linear+CE(152K)| Eager: fwd {e_f:.3f} ms, tot {e_t:.3f} ms, {e_m:.1f} MiB | Triton: fwd {t_f:.3f} ms, tot {t_t:.3f} ms, {t_m:.1f} MiB | speedup {e_t / t_t:.2f}x, mem {e_m / t_m:.2f}x lower")
+    print(
+        f"Linear+CE(152K)| Eager: fwd {e_f:.3f} ms, tot {e_t:.3f} ms, {e_m:.1f} MiB | Triton: fwd {t_f:.3f} ms, tot {t_t:.3f} ms, {t_m:.1f} MiB | speedup {e_t / t_t:.2f}x, mem {e_m / t_m:.2f}x lower"
+    )
     del h, lm_w, targets
     torch.cuda.empty_cache()
 
 
 def bench_qwen3_e2e() -> None:
-    print("\n=== End-to-End Qwen3-0.6B BF16 Forward + Backward (no optimizer state, B=2, S=2048) ===")
+    print(
+        "\n=== End-to-End Qwen3-0.6B BF16 Forward + Backward (no optimizer state, B=2, S=2048) ==="
+    )
     cfg = Qwen3Config.qwen3_0_6b()
     B, S = 2, 2048
     seq = torch.randint(0, cfg.vocab_size, (B, S + 1), device="cuda")
@@ -167,10 +185,12 @@ def bench_qwen3_e2e() -> None:
 
         _step()
         torch.cuda.synchronize()
-        peak_gib = torch.cuda.max_memory_allocated() / (1024 ** 3)
+        peak_gib = torch.cuda.max_memory_allocated() / (1024**3)
         step_ms = triton.testing.do_bench(_step, warmup=5, rep=20)
         tok_s = (B * S) / (step_ms * 1e-3)
-        print(f"{mode:24s} | step: {step_ms:7.2f} ms | {tok_s:8.0f} tok/s | peak mem: {peak_gib:6.2f} GiB")
+        print(
+            f"{mode:24s} | step: {step_ms:7.2f} ms | {tok_s:8.0f} tok/s | peak mem: {peak_gib:6.2f} GiB"
+        )
         del model
         torch.cuda.empty_cache()
 

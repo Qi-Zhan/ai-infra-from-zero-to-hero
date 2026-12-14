@@ -30,9 +30,7 @@ class MemmapDataset:
     ) -> tuple[torch.Tensor, torch.Tensor]:
         num_starts = len(self.data) - seq_len
         if num_starts <= 0:
-            raise ValueError(
-                f"Dataset too short ({len(self.data)} tokens) for seq_len={seq_len}"
-            )
+            raise ValueError(f"Dataset too short ({len(self.data)} tokens) for seq_len={seq_len}")
         sampler = np.random if rng is None else rng
         starts = sampler.randint(0, num_starts, size=batch_size)
         x = np.stack([self.data[s : s + seq_len] for s in starts]).astype(np.int64)
@@ -41,6 +39,8 @@ class MemmapDataset:
             torch.from_numpy(x).to(device, non_blocking=True),
             torch.from_numpy(y).to(device, non_blocking=True),
         )
+
+
 # @endregion: memmap_dataset
 
 
@@ -95,7 +95,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Encode a TinyStories text split as uint32 tokens")
     parser.add_argument("input", type=Path, help="UTF-8 source text")
     parser.add_argument("output", type=Path, help="Destination .bin file")
-    parser.add_argument("--tokenizer", default="Qwen/Qwen3-0.6B", help="Model ID or local tokenizer directory")
+    parser.add_argument(
+        "--tokenizer", default="Qwen/Qwen3-0.6B", help="Model ID or local tokenizer directory"
+    )
     args = parser.parse_args()
     if args.input.resolve() == args.output.resolve():
         parser.error("input and output must be different files")

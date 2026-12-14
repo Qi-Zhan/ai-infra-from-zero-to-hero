@@ -73,13 +73,13 @@ def count_parameters(cfg: Qwen3Config) -> ModelAccounting:
         non_embedding_params=non_embed,
         kv_cache_bytes_per_token=kv_bytes_per_token,
     )
+
+
 # @endregion: count_params
 
 
 # @region: estimate_flops
-def estimate_step_flops(
-    cfg: Qwen3Config, batch_size: int, seq_len: int
-) -> StepFlopsAccounting:
+def estimate_step_flops(cfg: Qwen3Config, batch_size: int, seq_len: int) -> StepFlopsAccounting:
     tokens = batch_size * seq_len
     h = cfg.hidden_size
     d = cfg.head_dim
@@ -90,9 +90,7 @@ def estimate_step_flops(
     layers = cfg.num_hidden_layers
 
     # Linear projections (each matmul [T, in] @ [in, out] = 2 * T * in * out FLOPs)
-    per_layer_linear_params = (
-        (nq * d * h) + 2 * (nkv * d * h) + (h * nq * d) + 3 * inter * h
-    )
+    per_layer_linear_params = (nq * d * h) + 2 * (nkv * d * h) + (h * nq * d) + 3 * inter * h
     # LM head always runs a [T, H] @ [H, V] matmul even when tied with embedding
     lm_head_params = v * h
     linear_fwd = 2 * tokens * (layers * per_layer_linear_params + lm_head_params)
@@ -108,6 +106,8 @@ def estimate_step_flops(
         total_fwd_flops=total_fwd,
         total_step_flops=3 * total_fwd,  # bwd ~= 2x fwd
     )
+
+
 # @endregion: estimate_flops
 
 
@@ -138,8 +138,14 @@ def estimate_training_memory(
     #   FP32 softmax output (4B) for SoftmaxBackward and the BF16 probs (2B) for matmul backward
     #   (= 6B per [B, Nq, S, S] entry in BF16; 4B in pure FP32 where both share one tensor).
     # - FlashAttention eliminates O(S^2) storage, saving only FP32 logsumexp L [B, Nq, S].
-    linear_act = act_bytes * t * (
-        4 * cfg.hidden_size + 2 * cfg.num_attention_heads * cfg.head_dim + 2 * cfg.intermediate_size
+    linear_act = (
+        act_bytes
+        * t
+        * (
+            4 * cfg.hidden_size
+            + 2 * cfg.num_attention_heads * cfg.head_dim
+            + 2 * cfg.intermediate_size
+        )
     )
     if flash_attention:
         attn_act = 4 * batch_size * cfg.num_attention_heads * seq_len
@@ -158,11 +164,13 @@ def estimate_training_memory(
         activations_bytes=activations_bytes,
         logits_peak_bytes=logits_peak_bytes,
     )
+
+
 # @endregion: estimate_memory
 
 
 def _gib(num_bytes: int) -> str:
-    return f"{num_bytes / (1024 ** 3):.2f} GiB"
+    return f"{num_bytes / (1024**3):.2f} GiB"
 
 
 if __name__ == "__main__":
@@ -174,7 +182,9 @@ if __name__ == "__main__":
         f = estimate_step_flops(cfg, batch_size=4, seq_len=1024)
         m = estimate_training_memory(cfg, batch_size=4, seq_len=1024)
         print(f"=== {name} ===")
-        print(f"  Params       : {p.total_params / 1e6:,.1f}M (embed {p.embedding_params / 1e6:,.1f}M)")
+        print(
+            f"  Params       : {p.total_params / 1e6:,.1f}M (embed {p.embedding_params / 1e6:,.1f}M)"
+        )
         print(f"  KV / token   : {p.kv_cache_bytes_per_token / 1024:.1f} KiB (BF16)")
         print(
             f"  Step FLOPs   : {f.total_step_flops / 1e12:.2f} TFLOP (B=4, S=1024; "

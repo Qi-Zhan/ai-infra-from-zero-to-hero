@@ -57,7 +57,9 @@ def test_rmsnorm_numerical_parity_and_bf16() -> None:
     assert out.dtype == x.dtype
 
     x_f32 = x.float()
-    ref = (x_f32 * torch.rsqrt(x_f32.pow(2).mean(dim=-1, keepdim=True) + 1e-6)) * norm.weight.float()
+    ref = (
+        x_f32 * torch.rsqrt(x_f32.pow(2).mean(dim=-1, keepdim=True) + 1e-6)
+    ) * norm.weight.float()
     assert torch.allclose(out.float(), ref.to(x.dtype).float(), atol=1e-2, rtol=1e-2)
 
 
@@ -88,12 +90,15 @@ def test_rope_pairs_qwen3_halves_at_per_sample_positions() -> None:
     x = torch.tensor([1.0, 2.0, 3.0, 4.0]).expand(2, 3, 2, 4)
     p = positions.float()
     # Dimensions (0, 2) rotate by p and dimensions (1, 3) by p / 10.
-    expected = torch.stack((
-        p.cos() - 3 * p.sin(),
-        2 * (p / 10).cos() - 4 * (p / 10).sin(),
-        3 * p.cos() + p.sin(),
-        4 * (p / 10).cos() + 2 * (p / 10).sin(),
-    ), dim=-1)
+    expected = torch.stack(
+        (
+            p.cos() - 3 * p.sin(),
+            2 * (p / 10).cos() - 4 * (p / 10).sin(),
+            3 * p.cos() + p.sin(),
+            4 * (p / 10).cos() + 2 * (p / 10).sin(),
+        ),
+        dim=-1,
+    )
     torch.testing.assert_close(rotary(x, positions), expected[:, None].expand_as(x))
     assert not rotary.state_dict()
     with pytest.raises(ValueError, match="max_position_embeddings"):
@@ -175,12 +180,36 @@ def test_trainer_validation_interval_and_training_reproducibility(tmp_path, monk
     ids[::-1].tofile(valid_path)
     monkeypatch.setattr(Qwen3Config, "qwen3_0_6b", staticmethod(_tiny_cfg))
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
-    args = ["train", "--data", str(train_path), "--steps", "3", "--seq-len", "8",
-            "--batch-size", "2", "--grad-accum", "1", "--warmup-steps", "0"]
+    args = [
+        "train",
+        "--data",
+        str(train_path),
+        "--steps",
+        "3",
+        "--seq-len",
+        "8",
+        "--batch-size",
+        "2",
+        "--grad-accum",
+        "1",
+        "--warmup-steps",
+        "0",
+    ]
     states = []
-    for label, extra in (("baseline", []), ("validated", [
-        "--val-data", str(valid_path), "--eval-interval", "2", "--eval-batches", "2",
-    ])):
+    for label, extra in (
+        ("baseline", []),
+        (
+            "validated",
+            [
+                "--val-data",
+                str(valid_path),
+                "--eval-interval",
+                "2",
+                "--eval-batches",
+                "2",
+            ],
+        ),
+    ):
         checkpoint = tmp_path / f"{label}.pt"
         monkeypatch.setattr(sys, "argv", args + ["--save-path", str(checkpoint)] + extra)
         np.random.seed(123)
@@ -286,13 +315,17 @@ def test_end_to_end_tiny_overfit_single_batch() -> None:
         opt.step()
 
     final_loss = cross_entropy(model(x), y).item()
-    assert final_loss < init_loss * 0.5, f"Expected loss drop, got {init_loss:.3f} -> {final_loss:.3f}"
+    assert final_loss < init_loss * 0.5, (
+        f"Expected loss drop, got {init_loss:.3f} -> {final_loss:.3f}"
+    )
 
 
 def test_rope_survives_bf16_cast() -> None:
     S, D = 2048, 128
     rot_fp32 = RotaryEmbedding(D, max_position_embeddings=S, theta=1_000_000.0)
-    rot_bf16 = RotaryEmbedding(D, max_position_embeddings=S, theta=1_000_000.0).to(dtype=torch.bfloat16)
+    rot_bf16 = RotaryEmbedding(D, max_position_embeddings=S, theta=1_000_000.0).to(
+        dtype=torch.bfloat16
+    )
 
     x = torch.randn(1, 1, S, D, dtype=torch.bfloat16)
     y_ref = rot_fp32(x)

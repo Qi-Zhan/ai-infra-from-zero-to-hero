@@ -101,7 +101,9 @@ def test_cross_entropy_ignore_index_cpu() -> None:
     loss = chunked_linear_cross_entropy(hidden, weight, targets, chunk_size=8, ignore_index=-100)
     loss.backward()
 
-    loss_ref = F.cross_entropy((h_ref @ w_ref.t()).reshape(-1, V), targets.reshape(-1), ignore_index=-100)
+    loss_ref = F.cross_entropy(
+        (h_ref @ w_ref.t()).reshape(-1, V), targets.reshape(-1), ignore_index=-100
+    )
     loss_ref.backward()
 
     torch.testing.assert_close(loss, loss_ref, rtol=1e-5, atol=1e-5)
@@ -259,8 +261,12 @@ def test_qwen3_end_to_end_triton_parity() -> None:
     loss_triton.backward()
 
     torch.testing.assert_close(loss_triton, loss_eager, rtol=1e-4, atol=1e-4)
-    for (name, p_e), (_, p_t) in zip(eager_model.named_parameters(), triton_model.named_parameters()):
-        torch.testing.assert_close(p_t.grad, p_e.grad, rtol=1e-3, atol=1e-3, msg=f"grad mismatch on {name}")
+    for (name, p_e), (_, p_t) in zip(
+        eager_model.named_parameters(), triton_model.named_parameters()
+    ):
+        torch.testing.assert_close(
+            p_t.grad, p_e.grad, rtol=1e-3, atol=1e-3, msg=f"grad mismatch on {name}"
+        )
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required for Triton kernels")
@@ -287,7 +293,9 @@ def test_triton_cross_entropy_ignore_index_cuda() -> None:
     w_ref = weight.detach().clone().requires_grad_(True)
     l2 = chunked_linear_cross_entropy(hidden, weight, targets, chunk_size=16, ignore_index=-100)
     l2.backward()
-    l2_ref = F.cross_entropy((h_ref @ w_ref.t()).reshape(-1, V), targets.reshape(-1), ignore_index=-100)
+    l2_ref = F.cross_entropy(
+        (h_ref @ w_ref.t()).reshape(-1, V), targets.reshape(-1), ignore_index=-100
+    )
     l2_ref.backward()
     torch.testing.assert_close(l2, l2_ref, rtol=1e-4, atol=1e-4)
     torch.testing.assert_close(hidden.grad, h_ref.grad, rtol=1e-4, atol=1e-4)

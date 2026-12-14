@@ -23,6 +23,8 @@ class RMSNorm(nn.Module):
         x_fp32 = x.float()
         rms_inv = torch.rsqrt(x_fp32.pow(2).mean(dim=-1, keepdim=True) + self.eps)
         return (x_fp32 * rms_inv * self.weight.float()).to(x.dtype)
+
+
 # @endregion: rmsnorm
 
 
@@ -41,7 +43,8 @@ class RotaryEmbedding(nn.Module):
         angles = torch.outer(positions, inv_freq)
         self.register_buffer("cos", angles.cos(), persistent=False)
         self.register_buffer("sin", angles.sin(), persistent=False)
-# @endregion: core
+
+    # @endregion: core
 
     def _apply(self, fn, recurse=True):
         # Module.to() also casts floating buffers. Move the original FP32 tables
@@ -63,7 +66,7 @@ class RotaryEmbedding(nn.Module):
             raise ValueError("expected one position per token")
         return self.cos[positions], self.sin[positions]
 
-# @region: core
+    # @region: core
     def forward(
         self,
         x: torch.Tensor,
@@ -76,6 +79,8 @@ class RotaryEmbedding(nn.Module):
         first, second = x.float().chunk(2, dim=-1)
         rotated = torch.cat((first * cos - second * sin, second * cos + first * sin), dim=-1)
         return rotated.to(x.dtype)
+
+
 # @endregion: core
 # @endregion: rope
 
@@ -96,8 +101,14 @@ class GQAAttention(nn.Module):
 
         self.q_norm = RMSNorm(self.head_dim, eps=cfg.rms_norm_eps)
         self.k_norm = RMSNorm(self.head_dim, eps=cfg.rms_norm_eps)
-        self.rotary = rotary if rotary is not None else RotaryEmbedding(
-            self.head_dim, max_position_embeddings=cfg.max_position_embeddings, theta=cfg.rope_theta
+        self.rotary = (
+            rotary
+            if rotary is not None
+            else RotaryEmbedding(
+                self.head_dim,
+                max_position_embeddings=cfg.max_position_embeddings,
+                theta=cfg.rope_theta,
+            )
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -128,10 +139,12 @@ class GQAAttention(nn.Module):
         scores = scores.masked_fill(causal_mask, float("-inf"))
 
         probs = F.softmax(scores.float(), dim=-1).to(v.dtype)  # [B, N_q, S, S]
-        out = torch.matmul(probs, v)                           # [B, N_q, S, D]
+        out = torch.matmul(probs, v)  # [B, N_q, S, D]
         # [B, N_q, S, D] -> [B, S, N_q*D] -> [B, S, H]
         out = out.transpose(1, 2).contiguous().view(bsz, seq_len, self.num_heads * self.head_dim)
         return self.o_proj(out)
+
+
 # @endregion: gqa_attention
 
 
@@ -145,6 +158,8 @@ class SwiGLU(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x))
+
+
 # @endregion: swiglu
 
 
@@ -161,6 +176,8 @@ class TransformerBlock(nn.Module):
         x = x + self.self_attn(self.input_layernorm(x))
         x = x + self.mlp(self.post_attention_layernorm(x))
         return x
+
+
 # @endregion: transformer_block
 
 
@@ -194,7 +211,8 @@ class Qwen3Model(nn.Module):
         for layer in self.layers:
             x = layer(x)
         return self.lm_head(self.norm(x))
-# @endregion: core
+
+    # @endregion: core
 
     @torch.no_grad()
     def generate(
@@ -223,4 +241,6 @@ class Qwen3Model(nn.Module):
                 break
             out = torch.cat([out, next_token], dim=-1)
         return out[:, prompt_length:]
+
+
 # @endregion: qwen3_model
