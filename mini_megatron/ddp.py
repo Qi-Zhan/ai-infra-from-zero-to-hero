@@ -55,6 +55,7 @@ class BucketedDDP(nn.Module):
         self.module = module
         self._sync_enabled = True
         self.buckets: list[_Bucket] = []
+        self._next_bucket = 0
 
         if self.ps.dp.size == 1:
             return
@@ -85,11 +86,16 @@ class BucketedDDP(nn.Module):
             if not self._sync_enabled:
                 return
             bucket.ready_count += 1
-            if bucket.ready_count == len(bucket.params):
-                grads = [p.grad for p in bucket.params]
-                bucket.flat_buf = torch._utils._flatten_dense_tensors(grads)
-                bucket.work = dist.all_reduce(
-                    bucket.flat_buf, op=dist.ReduceOp.SUM, group=self.ps.dp.group, async_op=True
+            # Strictly launch collectives in bucket-index order across all ranks.
+            while self._next_bucket < len(self.buckets) and self.buckets[
+                self._next_bucket
+            ].ready_count == len(self.buckets[self._next_bucket].params):
+                b = self.buckets[self._next_bucket]
+                self._next_bucket += 1
+                grads = [p.grad for p in b.params]
+                b.flat_buf = torch._utils._flatten_dense_tensors(grads)
+                b.work = dist.all_reduce(
+                    b.flat_buf, op=dist.ReduceOp.SUM, group=self.ps.dp.group, async_op=True
                 )
 
         return hook
@@ -112,10 +118,19 @@ class BucketedDDP(nn.Module):
     def finish_grad_sync(self) -> None:
         if self.ps.dp.size == 1:
             return
+        if self._next_bucket != len(self.buckets):
+            missing = [i for i, b in enumerate(self.buckets) if b.ready_count < len(b.params)]
+            for b in self.buckets:
+                if b.work is not None:
+                    b.work.wait()
+                b.work, b.ready_count, b.flat_buf = None, 0, None
+            self._next_bucket = 0
+            raise RuntimeError(
+                "BucketedDDP requires all trainable parameters to participate in backward "
+                f"(incomplete buckets: {missing})."
+            )
         with torch.no_grad():
             for bucket in self.buckets:
-                if bucket.work is None:
-                    continue
                 bucket.work.wait()
                 bucket.flat_buf.div_(self.ps.dp.size)
                 grads = [p.grad for p in bucket.params]
@@ -123,6 +138,7 @@ class BucketedDDP(nn.Module):
                 for p, g in zip(bucket.params, synced, strict=True):
                     p.grad.copy_(g)
                 bucket.work, bucket.ready_count, bucket.flat_buf = None, 0, None
+        self._next_bucket = 0
 
     # @endregion: finish_sync
 

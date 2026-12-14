@@ -204,3 +204,49 @@ def _worker_bucketed_ddp_grad_accum(rank: int, world_size: int, port: int) -> No
 def test_bucketed_ddp_grad_accum_matches_single_rank_qwen3() -> None:
     port = _find_free_port()
     mp.spawn(_worker_bucketed_ddp_grad_accum, args=(2, port), nprocs=2, join=True)
+
+
+class _TwoParamModule(torch.nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.a = torch.nn.Parameter(torch.tensor([2.0]))
+        self.b = torch.nn.Parameter(torch.tensor([3.0]))
+
+
+def _worker_bucketed_ddp_ordering_and_unused(rank: int, world_size: int, port: int) -> None:
+    os.environ["MASTER_ADDR"] = "127.0.0.1"
+    os.environ["MASTER_PORT"] = str(port)
+    dist.init_process_group(backend="gloo", rank=rank, world_size=world_size)
+    try:
+        init_parallel(dp_size=world_size, pp_size=1, cp_size=1, tp_size=1)
+        mod = _TwoParamModule()
+        # bucket_size_mb=0 puts each parameter in its own bucket: [b], [a]
+        ddp = BucketedDDP(mod, bucket_size_mb=0.0)
+        assert len(ddp.buckets) == 2
+
+        # Different backward hook order across ranks, same math: y = x * a * b
+        x = torch.tensor([1.0])
+        y = (x * mod.a) * mod.b if rank == 0 else (x * mod.b) * mod.a
+        y.sum().backward()
+        ddp.finish_grad_sync()
+        torch.testing.assert_close(mod.a.grad, torch.tensor([3.0]))
+        torch.testing.assert_close(mod.b.grad, torch.tensor([2.0]))
+
+        # Unused parameter must raise loudly rather than silently skipping sync
+        mod.a.grad = None
+        mod.b.grad = None
+        mod.a.sum().backward()
+        try:
+            ddp.finish_grad_sync()
+        except RuntimeError as exc:
+            assert "incomplete buckets" in str(exc)
+        else:
+            raise AssertionError("Expected RuntimeError when a parameter is unused")
+    finally:
+        destroy_parallel()
+        dist.destroy_process_group()
+
+
+def test_bucketed_ddp_ordering_and_unused_param() -> None:
+    port = _find_free_port()
+    mp.spawn(_worker_bucketed_ddp_ordering_and_unused, args=(2, port), nprocs=2, join=True)
