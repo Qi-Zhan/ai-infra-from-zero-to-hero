@@ -49,6 +49,20 @@ class Qwen3Config:
         )
 
     @classmethod
+    def qwen3_8b(cls) -> "Qwen3Config":
+        """Official Qwen3-8B config (8.19B)."""
+        return cls(
+            vocab_size=151936,
+            hidden_size=4096,
+            intermediate_size=12288,
+            num_hidden_layers=36,
+            num_attention_heads=32,
+            num_key_value_heads=8,
+            head_dim=128,
+            tie_word_embeddings=False,
+        )
+
+    @classmethod
     def qwen3_32b(cls) -> "Qwen3Config":
         """Official Qwen3-32B config (32.76B)."""
         return cls(

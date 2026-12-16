@@ -83,8 +83,10 @@ class BucketedDDP(nn.Module):
     # @region: overlap_hook
     def _make_hook(self, bucket: _Bucket):
         def hook(_param: torch.Tensor) -> None:
+            # @region: hook_gate
             if not self._sync_enabled:
                 return
+            # @endregion: hook_gate
             bucket.ready_count += 1
             # Strictly launch collectives in bucket-index order across all ranks.
             while self._next_bucket < len(self.buckets) and self.buckets[
@@ -93,10 +95,12 @@ class BucketedDDP(nn.Module):
                 b = self.buckets[self._next_bucket]
                 self._next_bucket += 1
                 grads = [p.grad for p in b.params]
+                # @region: hook_launch
                 b.flat_buf = torch._utils._flatten_dense_tensors(grads)
                 b.work = dist.all_reduce(
                     b.flat_buf, op=dist.ReduceOp.SUM, group=self.ps.dp.group, async_op=True
                 )
+                # @endregion: hook_launch
 
         return hook
 

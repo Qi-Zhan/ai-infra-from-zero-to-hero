@@ -107,10 +107,15 @@ class _ReduceScatterToSP(torch.autograd.Function):
 # @endregion: sp_ops
 
 
-def mark_tp_grad_sync(param: nn.Parameter) -> nn.Parameter:
+# @region: tp_grad_sync
+def mark_tp_grad_sync(module):
     """Mark a replicated parameter whose grad is partial across TP ranks."""
-    param._tp_grad_sync = True
-    return param
+    if isinstance(module, nn.Parameter):
+        module._tp_grad_sync = True
+    else:
+        for p in module.parameters():
+            p._tp_grad_sync = True
+    return module
 
 
 @torch.no_grad()
@@ -122,6 +127,9 @@ def sync_replicated_tp_grads(params: Iterable[nn.Parameter]) -> None:
     for p in params:
         if getattr(p, "_tp_grad_sync", False) and p.grad is not None:
             dist.all_reduce(p.grad, op=dist.ReduceOp.SUM, group=tp.group)
+
+
+# @endregion: tp_grad_sync
 
 
 # @region: tp_layers
@@ -140,9 +148,11 @@ class ColumnParallelLinear(nn.Module):
         ps = get_parallel_state()
         assert out_features % ps.tp.size == 0
         self.out_features_per_rank = out_features // ps.tp.size
+        # @region: col_shard
         full = torch.empty(out_features, in_features)
         nn.init.kaiming_uniform_(full)
         self.weight = nn.Parameter(full.chunk(ps.tp.size, dim=0)[ps.tp.rank].clone())
+        # @endregion: col_shard
         self.bias = nn.Parameter(torch.zeros(self.out_features_per_rank)) if bias else None
         self.sequence_parallel = sequence_parallel
 
@@ -151,7 +161,9 @@ class ColumnParallelLinear(nn.Module):
             x = _GatherFromSP.apply(x)
         else:
             x = _CopyToTP.apply(x)
+        # @region: col_matmul
         return F.linear(x, self.weight, self.bias)
+        # @endregion: col_matmul
 
 
 # @endregion: col_linear
@@ -172,9 +184,11 @@ class RowParallelLinear(nn.Module):
         ps = get_parallel_state()
         assert in_features % ps.tp.size == 0
         self.in_features_per_rank = in_features // ps.tp.size
+        # @region: row_shard
         full = torch.empty(out_features, in_features)
         nn.init.kaiming_uniform_(full)
         self.weight = nn.Parameter(full.chunk(ps.tp.size, dim=1)[ps.tp.rank].clone())
+        # @endregion: row_shard
         self.bias = nn.Parameter(torch.zeros(out_features)) if bias else None
         self.sequence_parallel = sequence_parallel
         if self.sequence_parallel and self.bias is not None:
@@ -190,3 +204,96 @@ class RowParallelLinear(nn.Module):
 
 # @endregion: row_linear
 # @endregion: tp_layers
+
+
+class VocabParallelEmbedding(nn.Module):
+    def __init__(
+        self,
+        vocab_size: int,
+        hidden_size: int,
+        sequence_parallel: bool = False,
+    ):
+        super().__init__()
+        tp = get_parallel_state().tp
+        assert vocab_size % tp.size == 0
+
+        self.sequence_parallel = sequence_parallel
+
+        self.vocab_size_per_rank = vocab_size // tp.size
+        self.vocab_start = self.vocab_size_per_rank * tp.rank
+        self.vocab_end = self.vocab_size_per_rank * (tp.rank + 1)
+
+        full = torch.empty(vocab_size, hidden_size)
+        nn.init.normal_(full, mean=0.0, std=0.02)
+        self.weight = nn.Parameter(full.chunk(tp.size, dim=0)[tp.rank].clone())
+
+    def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
+        # input_ids: [B, S]
+
+        mask = (input_ids < self.vocab_start) | (input_ids >= self.vocab_end)
+        local_ids = input_ids - self.vocab_start
+        local_ids = local_ids.masked_fill(mask, 0)
+        out = F.embedding(local_ids, self.weight)
+        out = out.masked_fill(mask.unsqueeze(-1), 0.0)
+        if self.sequence_parallel:
+            return _ReduceScatterToSP.apply(out)
+        else:
+            return _ReduceFromTP.apply(out)
+
+
+class _VocabParallelCrossEntropy(torch.autograd.Function):
+    """Cross-entropy over vocab-sharded logits [B, S, V/tp]; assumes targets in [0, V)."""
+
+    @staticmethod
+    def forward(ctx, logits: torch.Tensor, targets: torch.Tensor):
+        # logits: [B, S, V/tp], targets: [B, S]
+        tp = get_parallel_state().tp
+        vocab_size = logits.size(-1)
+        start = tp.rank * vocab_size
+        end = start + vocab_size
+
+        # 1. Global maximum for numerical stability
+        x = logits.float()
+        max_logits = x.amax(dim=-1)
+        if tp.size > 1:
+            dist.all_reduce(max_logits, op=dist.ReduceOp.MAX, group=tp.group)
+        shifted = x - max_logits.unsqueeze(-1)
+
+        # 2. Extract target logits from the owning rank
+        mask = (targets < start) | (targets >= end)
+        local_ids = (targets - start).masked_fill(mask, 0).unsqueeze(-1)
+        target = shifted.gather(-1, local_ids).squeeze(-1)
+        target.masked_fill_(mask, 0.0)
+
+        # 3. Global softmax denominator and target logits
+        exp_logits = shifted.exp_()
+        stats = torch.stack((exp_logits.sum(dim=-1), target))
+
+        if tp.size > 1:
+            dist.all_reduce(stats, op=dist.ReduceOp.SUM, group=tp.group)
+
+        sum_exp, target = stats.unbind(0)
+
+        # 4. Save local softmax probabilities for backward
+        probs = exp_logits.div_(sum_exp.unsqueeze(-1))
+        ctx.save_for_backward(probs, local_ids, mask)
+        ctx.dtype = logits.dtype
+
+        return sum_exp.log() - target
+
+    @staticmethod
+    def backward(ctx, grad_output: torch.Tensor):
+        probs, local_ids, mask = ctx.saved_tensors
+
+        # dlogits = softmax(logits) - one_hot(target)
+        grad = probs.clone()
+        correction = (~mask).float().unsqueeze(-1)
+        grad.scatter_add_(-1, local_ids, -correction)
+        grad.mul_(grad_output.unsqueeze(-1))
+
+        return grad.to(ctx.dtype), None
+
+
+class VocabParallelCrossEntropy(nn.Module):
+    def forward(self, logits: torch.Tensor, targets: torch.Tensor):
+        return _VocabParallelCrossEntropy.apply(logits, targets).mean()

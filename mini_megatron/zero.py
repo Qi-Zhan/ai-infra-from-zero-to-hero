@@ -15,6 +15,7 @@ class _FlatGroup:
     flat_param: torch.Tensor
     shard_param: nn.Parameter
     shard_size: int
+    tp_replicated: bool = False
 
 
 class ZeroOptimizer:
@@ -33,13 +34,17 @@ class ZeroOptimizer:
             p_list = [p for p in g["params"] if p.requires_grad]
             if not p_list:
                 continue
-            fg = self._build_flat_group(p_list)
+            tp_replicated = bool(g.get("tp_replicated", False))
+            fg = self._build_flat_group(p_list, tp_replicated=tp_replicated)
             self._groups.append(fg)
-            shard_opt_groups.append({**g, "params": [fg.shard_param]})
+            opt_group = {k: v for k, v in g.items() if k != "tp_replicated"}
+            shard_opt_groups.append({**opt_group, "params": [fg.shard_param]})
 
         self.inner_optimizer = optimizer_cls(shard_opt_groups, **kwargs)
 
-    def _build_flat_group(self, params: list[nn.Parameter]) -> _FlatGroup:
+    def _build_flat_group(
+        self, params: list[nn.Parameter], *, tp_replicated: bool = False
+    ) -> _FlatGroup:
         dp = self.ps.dp
         dtype, device = params[0].dtype, params[0].device
         if any(p.dtype != dtype or p.device != device for p in params):
@@ -66,6 +71,7 @@ class ZeroOptimizer:
             flat_param=flat_param,
             shard_param=shard_param,
             shard_size=shard_size,
+            tp_replicated=tp_replicated,
         )
 
     def zero_grad(self, set_to_none: bool = True) -> None:
@@ -77,18 +83,24 @@ class ZeroOptimizer:
                     else:
                         p.grad.zero_()
 
+    # @region: zero_clip
     def clip_grad_norm(self, max_grad_norm: float) -> torch.Tensor:
-        """Compute global L2 grad norm across DP shards and clip local grad shards in-place."""
-        sq_norms = [
-            fg.shard_param.grad.detach().float().pow(2).sum()
-            for fg in self._groups
-            if fg.shard_param.grad is not None
-        ]
-        if not sq_norms:
+        """Compute global L2 grad norm across DP x TP x PP and clip local grad shards in-place."""
+        if not self._groups:
             return torch.tensor(0.0)
-        total_norm_sq = torch.stack(sq_norms).sum()
-        if self.ps.dp.size > 1:
-            dist.all_reduce(total_norm_sq, op=dist.ReduceOp.SUM, group=self.ps.dp.group)
+        device = self._groups[0].shard_param.device
+        total_norm_sq = torch.zeros((), dtype=torch.float32, device=device)
+        for fg in self._groups:
+            if fg.shard_param.grad is None:
+                continue
+            if fg.tp_replicated and self.ps.tp.rank != 0:
+                continue
+            total_norm_sq.add_(fg.shard_param.grad.detach().float().pow(2).sum())
+        # @region: zero_clip_reduce
+        for axis in (self.ps.dp, self.ps.tp, self.ps.pp):
+            if axis.size > 1:
+                dist.all_reduce(total_norm_sq, op=dist.ReduceOp.SUM, group=axis.group)
+        # @endregion: zero_clip_reduce
         total_norm = total_norm_sq.sqrt()
         clip_coef = max_grad_norm / (total_norm + 1e-6)
         if clip_coef < 1.0:
@@ -96,6 +108,8 @@ class ZeroOptimizer:
                 if fg.shard_param.grad is not None:
                     fg.shard_param.grad.mul_(clip_coef.to(fg.shard_param.grad.dtype))
         return total_norm
+
+    # @endregion: zero_clip
 
     # @region: zero_step
     @torch.no_grad()
@@ -171,16 +185,18 @@ class Zero2Optimizer(ZeroOptimizer):
             p_list = [p for p in g["params"] if p.requires_grad]
             if not p_list:
                 continue
+            tp_replicated = bool(g.get("tp_replicated", False))
             group_shards: list[nn.Parameter] = []
             for bucket_params in _split_buckets(p_list, limit):
                 idx = len(self._groups)
-                fg = self._build_flat_group(bucket_params)
+                fg = self._build_flat_group(bucket_params, tp_replicated=tp_replicated)
                 self._groups.append(fg)
                 self._ready.append(0)
                 group_shards.append(fg.shard_param)
                 for p in fg.params:
                     p.register_post_accumulate_grad_hook(self._make_hook(idx))
-            shard_opt_groups.append({**g, "params": group_shards})
+            opt_group = {k: v for k, v in g.items() if k != "tp_replicated"}
+            shard_opt_groups.append({**opt_group, "params": group_shards})
 
         self.inner_optimizer = optimizer_cls(shard_opt_groups, **kwargs)
 

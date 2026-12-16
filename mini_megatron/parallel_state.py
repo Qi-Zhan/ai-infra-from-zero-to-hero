@@ -10,6 +10,8 @@ import torch.distributed as dist
 _VALID_AXES = ("pp", "dp", "cp", "tp")
 
 
+# @region: parallel_state
+# @region: axis_group
 @dataclass(frozen=True)
 class AxisGroup:
     group: dist.ProcessGroup
@@ -18,6 +20,10 @@ class AxisGroup:
     ranks: tuple[int, ...]
 
 
+# @endregion: axis_group
+
+
+# @region: ps_fields
 @dataclass(frozen=True)
 class ParallelState:
     global_rank: int
@@ -27,6 +33,8 @@ class ParallelState:
     pp: AxisGroup
     cp: AxisGroup
     tp: AxisGroup
+    # @endregion: ps_fields
+    # @endregion: parallel_state
 
     @property
     def is_pp_first_stage(self) -> bool:
