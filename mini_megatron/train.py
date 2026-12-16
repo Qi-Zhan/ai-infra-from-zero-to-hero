@@ -27,6 +27,8 @@ from .zero import ZeroOptimizer
 
 
 def build(cfg: Qwen3Config, args, device: torch.device | str) -> tuple[nn.Module, ZeroOptimizer]:
+    # DP replicas and TP shards share a full-weight initialization within each PP stage.
+    torch.manual_seed(args.seed + get_parallel_state().pp.rank)
     model = ParallelQwen3Stage(cfg, sequence_parallel=args.sequence_parallel).to(device)
     sharded = [p for p in model.parameters() if p.requires_grad and p.ndim >= 2]
     replicated = [p for p in model.parameters() if p.requires_grad and p.ndim < 2]
@@ -186,9 +188,6 @@ def main() -> None:
     try:
         init_parallel(dp_size=args.dp, pp_size=args.pp, tp_size=args.tp)
         ps = get_parallel_state()
-
-        # Same seed on every rank: TP layers init the full-shape weight, then slice by tp.rank.
-        torch.manual_seed(args.seed)
 
         model_configs = {
             "tiny": tiny_config,

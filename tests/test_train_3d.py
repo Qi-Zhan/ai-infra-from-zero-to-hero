@@ -10,7 +10,7 @@ import torch.nn.functional as F
 
 from mini_megatron.model import ParallelQwen3Stage
 from mini_megatron.parallel_state import destroy_parallel, init_parallel
-from mini_megatron.train import train_step
+from mini_megatron.train import build, train_step
 from mini_megatron.zero import ZeroOptimizer
 from qwen3.config import Qwen3Config
 from qwen3.model import Qwen3Model
@@ -172,3 +172,48 @@ def test_train_step_3d_matches_single_rank(tmp_path) -> None:
             nprocs=8,
             join=True,
         )
+
+
+def _worker_stage_init(rank: int, rendezvous: str) -> None:
+    torch.set_num_threads(1)
+    dist.init_process_group(
+        "gloo", init_method=rendezvous, rank=rank, world_size=8, timeout=timedelta(seconds=60)
+    )
+    try:
+        cfg = Qwen3Config(
+            vocab_size=128,
+            hidden_size=32,
+            intermediate_size=96,
+            num_hidden_layers=8,
+            num_attention_heads=4,
+            num_key_value_heads=2,
+            head_dim=16,
+            max_position_embeddings=16,
+            tie_word_embeddings=False,
+        )
+        args = SimpleNamespace(seed=1234, sequence_parallel=True, weight_decay=0.1, max_lr=3e-4)
+        for pp in (2, 4):
+            ps = init_parallel(dp_size=4 // pp, pp_size=pp, tp_size=2)
+            torch.manual_seed(args.seed)
+            stage, _ = build(cfg, args, "cpu")
+            weight = stage.layers[0].self_attn.qkv_proj.weight.detach()
+
+            # Compare the same local layer and TP shard across pipeline stages.
+            peers = [torch.empty_like(weight) for _ in range(pp)]
+            dist.all_gather(peers, weight, group=ps.pp.group)
+            for i, w in enumerate(peers):
+                assert not any(torch.equal(w, prev) for prev in peers[:i])
+
+            # Every DP replica and TP shard must use the same stage seed.
+            torch.manual_seed(args.seed + ps.pp.rank)
+            expected = ParallelQwen3Stage(cfg, sequence_parallel=True)
+            for actual, ref in zip(stage.parameters(), expected.parameters(), strict=True):
+                torch.testing.assert_close(actual, ref, atol=0, rtol=0)
+            destroy_parallel()
+    finally:
+        destroy_parallel()
+        dist.destroy_process_group()
+
+
+def test_stage_initialization(tmp_path) -> None:
+    mp.spawn(_worker_stage_init, args=((tmp_path / "pp-init").as_uri(),), nprocs=8, join=True)
